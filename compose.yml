@@ -16,7 +16,7 @@ services:
         - VITE_FEGA_COUNTRY_ADJECTIVE=${VITE_FEGA_COUNTRY_ADJECTIVE}
         - GITHUB_URL=https://github.com/${APP_REPO:-sib-swiss/fhdportal-app}
         - API_GITHUB_URL=https://api.github.com/repos/${APP_REPO:-sib-swiss/fhdportal-app}
-        - GIT_REF=${APP_REF:-v1.0}
+        - GIT_REF=${APP_REF:-v1.0.1}
     restart: unless-stopped
     ports:
       - "5173:80"
@@ -44,7 +44,7 @@ services:
       args:
         - GITHUB_URL=https://github.com/${API_REPO:-sib-swiss/fhdportal-api}
         - API_GITHUB_URL=https://api.github.com/repos/${API_REPO:-sib-swiss/fhdportal-api}
-        - GIT_REF=${API_REF:-v1.0}
+        - GIT_REF=${API_REF:-v1.0.1}
         - FEGA_SCHEMA_DIR=${FEGA_SCHEMA_DIR:-/var/www/fhd-portal/htdocs/api/data/schemas}
     ports:
       # the ports other than 5173, 5174 and 8443 (the portal and Keycloak) are for this machine only: INTERNAL_BIND in .env
