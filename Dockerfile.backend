@@ -1,0 +1,102 @@
+# Using php image as base
+FROM php:8.4-fpm
+
+## inject all environment vars we'll need
+ARG GITHUB_URL
+ARG API_GITHUB_URL
+# the branch, tag or commit of fhdportal-api to build (API_REF in .env)
+ARG GIT_REF=main
+ARG FEGA_SCHEMA_DIR
+ENV FEGA_SCHEMA_DIR=${FEGA_SCHEMA_DIR:-/var/www/fhd-portal/htdocs/api/data/schemas}
+
+
+#update and upgrade
+RUN apt update && apt upgrade -y
+
+RUN apt install -y git \
+        vim \
+        unzip \
+        libzip-dev \
+        libpq-dev \
+        libjpeg62-turbo-dev \
+        libpng-dev \
+        libwebp-dev \
+        libfreetype6-dev \
+				sendmail \
+				msmtp \
+				cron
+
+
+RUN docker-php-ext-configure gd --with-freetype --with-jpeg
+RUN docker-php-ext-install pdo pdo_pgsql pgsql sockets zip gd
+
+COPY conf/fpm-pool.conf $PHP_INI_DIR/php-fpm.d/www.conf
+
+RUN mv "$PHP_INI_DIR/php.ini-production" "$PHP_INI_DIR/php.ini"
+RUN sed -i 's/^max_execution_time = .*/max_execution_time = 300/' $PHP_INI_DIR/php.ini
+RUN sed -i 's/^max_input_time = .*/max_input_time = 300/' $PHP_INI_DIR/php.ini
+RUN sed -i 's/^memory_limit = .*/memory_limit = 512M/' $PHP_INI_DIR/php.ini
+RUN sed -i 's/^post_max_size = .*/post_max_size = 1G/' $PHP_INI_DIR/php.ini
+RUN sed -i 's/^upload_max_filesize = .*/upload_max_filesize = 1G/' $PHP_INI_DIR/php.ini
+# PHP's mail() (e.g. the mail of a registered key) goes to Mailpit through msmtp
+RUN echo "sendmail_path = '/usr/bin/msmtp --host=mailpit --port=1025 --auth=off --tls=off --from=noreply@localhost -t'" >> $PHP_INI_DIR/php.ini
+
+RUN mkdir -p /logs && chown -R www-data:www-data /logs
+
+# Install Composer
+RUN php -r "copy('https://getcomposer.org/installer', 'composer-setup.php');" \
+    && php composer-setup.php --install-dir=/usr/local/bin --filename=composer \
+    && php -r "unlink('composer-setup.php');"
+
+# Add fhd-portal source code
+RUN mkdir -p /var/www/fhd-portal/htdocs/api
+WORKDIR /var/www/fhd-portal/htdocs/api
+
+# Add fhd-portal source code
+
+# ADD $GITHUB_URL/commits/main /version.json
+RUN curl -sSL $API_GITHUB_URL/commits/$GIT_REF > /version.json
+RUN git clone $GITHUB_URL.git . && git checkout --quiet "$GIT_REF" && rm -rf .git
+
+# Create a schema store
+RUN mkdir -p /var/www/fhd-portal/htdocs/api/data/schemas
+COPY init/schemas/ /var/www/fhd-portal/htdocs/api/data/schemas/
+RUN chown -R www-data:www-data /var/www/fhd-portal/htdocs/api/data/schemas \
+    && chmod -R 755 /var/www/fhd-portal/htdocs/api/data/schemas
+
+RUN mkdir -p /var/www/fhd-portal/htdocs/api/data && chmod -R 777 /var/www/fhd-portal/htdocs/api/data
+RUN mkdir -p /var/www/fhd-portal/htdocs/api/tmp && chmod -R 777 /var/www/fhd-portal/htdocs/api/tmp
+RUN mkdir -p /var/www/fhd-portal/htdocs/api/log && chmod -R 777 /var/www/fhd-portal/htdocs/api/log
+
+# Install fhd-portal PHP dependencies
+WORKDIR /var/www/fhd-portal/htdocs/api
+# The configuration is not baked into the image: compose.yml mounts ./.env at
+# /var/www/fhd-portal/htdocs/api/.env at run time.
+RUN echo $COMPOSER_ALLOW_SUPERUSER=1
+RUN composer install --no-interaction --no-plugins --no-scripts --prefer-dist --ignore-platform-req=ext-gd
+
+# Ensure the bin directory is executable
+RUN if [ -d "bin" ]; then chmod -R 755 bin; fi
+
+# Copy fake sda script
+COPY init/cron_sda.php /var/www/fhd-portal/htdocs/api/tools/cron_sda.php
+COPY init/cron_approve.php /var/www/fhd-portal/htdocs/api/tools/cron_approve.php
+
+# Copy cron job file to cron.d
+COPY init/sdacron /etc/cron.d/sdacron
+
+# Give permission and apply cron job
+RUN chmod 0644 /etc/cron.d/sdacron \
+    && crontab /etc/cron.d/sdacron
+
+# Create log file
+RUN mkdir -p /usr/local/log
+RUN touch /usr/local/log/cron.log
+
+# Copy the entrypoint script into the image and make it executable
+WORKDIR /var/www/fhd-portal/htdocs/api
+COPY init/entrypoint_backenddev.sh /usr/local/bin/entrypoint.sh
+RUN chmod +x /usr/local/bin/entrypoint.sh
+
+# Use the entrypoint script to initialize the container
+ENTRYPOINT ["entrypoint.sh"]

@@ -1,0 +1,71 @@
+
+### Project ###
+
+# Certificates: made on the first start (service "certs"), or your own. Never committed.
+/certs/*
+!/certs/.gitkeep
+
+# Test bundles made by scripts/make-test-bundle.sh
+/bundles/
+
+# Docker Container Data
+/fhd-db-data/
+/sda-inbox/
+
+# Dependencies
+/vendor/
+tools/vendor
+tools/local_version
+
+# Configuration
+/config/secrets/prod/prod.decrypt.private.php
+
+# Environment
+/.env.local
+/.env.local.php
+/.env.*.local
+
+# Transient files
+/var/
+
+# Assets
+/public/bundles/
+
+
+### IDE ###
+
+# VisualStudioCode
+.vscode/*
+!.vscode/settings.json
+!.vscode/tasks.json
+!.vscode/launch.json
+!.vscode/extensions.json
+!.vscode/*.code-snippets
+
+
+### Operating System ###
+
+# Linux
+*~
+*.local
+.cache
+.directory
+
+# macOS
+.DS_Store
+.AppleDouble
+.LSOverride
+
+# Windows
+Thumbs.db
+ehthumbs.db
+[Dd]esktop.ini
+*.lnk
+*.stackdump
+
+# Data
+data
+
+# Logs
+logs
+
