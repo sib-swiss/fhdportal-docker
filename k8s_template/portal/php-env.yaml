@@ -15,7 +15,8 @@ data:
 
     APP_ENV=prod
     APP_DEBUG=false
-    APP_SECRET=032623a32b1a514e488625471dfef9bba775f879c0b142c5d48d1680ffac7d47
+    # Replace with a random value of your own, for example: openssl rand -hex 32
+    APP_SECRET=<APP_SECRET>
 
     DAC_API="http://dac-api:3000"
     NO_REPLY_EMAIL=<NO_REPLY_EMAIL>
