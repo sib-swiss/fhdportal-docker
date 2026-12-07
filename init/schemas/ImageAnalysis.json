@@ -81,7 +81,7 @@
                 "type": "string",
                 "pattern": "^CHFEGAX[0-9]{11}.*",
                 "x-check": "ImageExperiment",
-                "x-check_title": "properties.design_description",
+                "x-check_title": "title",
                 "x-check_value": "public_id"
             },
             "description": "List of associated experiment public ids",
@@ -95,6 +95,10 @@
     "x-resource": {
         "schema": {
             "fields": [
+                {
+                    "name": "samples",
+                    "type": "list"
+                },
                 {
                     "name": "files",
                     "type": "list",
@@ -111,19 +115,11 @@
                     }
                 },
                 {
+                    "name": "experiments",
+                    "type": "list"
+                },
+                {
                     "name": "title",
-                    "constraints": {
-                        "required": true
-                    }
-                },
-                {
-                    "name": "analysis_method_and_details",
-                    "constraints": {
-                        "required": true
-                    }
-                },
-                {
-                    "name": "description",
                     "constraints": {
                         "required": true
                     }
@@ -135,12 +131,10 @@
                     }
                 },
                 {
-                    "name": "samples",
-                    "type": "list"
-                },
-                {
-                    "name": "experiments",
-                    "type": "list"
+                    "name": "analysis_method_and_details",
+                    "constraints": {
+                        "required": true
+                    }
                 }
             ],
             "primaryKey": [

@@ -9,8 +9,10 @@ echo "$COMPOSER_ALLOW_SUPERUSER"=1
 composer install --no-interaction --no-plugins --no-scripts --prefer-dist
 composer require symfony/runtime
 
-# Download the latest schemas using the CLI tool
-if [ -f "bin/fega.phar" ]; then
+# Download the latest schemas using the CLI tool, unless FEGA_SCHEMA_UPDATE=false: the schemas of the image (init/schemas) are then kept
+if [ "${FEGA_SCHEMA_UPDATE:-true}" = "false" ]; then
+    echo "FEGA_SCHEMA_UPDATE=false: keeping the schemas of the image"
+elif [ -f "bin/fega.phar" ]; then
     echo "Running 'bin/fega.phar update' to download the latest schemas..."
     php bin/fega.phar update || echo "Warning: 'fega.phar update' failed"
 else

@@ -50,7 +50,7 @@
                 },
                 {
                     "fields": [
-                        "run_public_ids"
+                        "imagerun_public_ids"
                     ],
                     "reference": {
                         "fields": [
@@ -61,7 +61,7 @@
                 },
                 {
                     "fields": [
-                        "analysis_public_ids"
+                        "imageanalysis_public_ids"
                     ],
                     "reference": {
                         "fields": [
@@ -89,7 +89,7 @@
         "title",
         "description",
         "dataset_types",
-        "run_public_ids",
+        "imagerun_public_ids",
         "released_date"
     ],
     "properties": {
@@ -138,14 +138,17 @@
             "type": "string",
             "format": "date"
         },
-        "run_public_ids": {
+        "imagerun_public_ids": {
             "type": "array",
             "items": {
                 "type": "string",
                 "pattern": "^CHFEGAR[0-9]{11}"
             },
-            "x-check": "ImageRuns",
-            "uniqueItems": true
+            "x-check": "ImageRun",
+            "x-compact": true,
+            "uniqueItems": true,
+            "x-check_title": "title",
+            "x-check_value": "public_id"
         },
         "extra_attributes": {
             "type": "array",
@@ -184,13 +187,14 @@
             "x-check_title": "title",
             "x-check_value": "public_id"
         },
-        "analysis_public_ids": {
+        "imageanalysis_public_ids": {
             "type": "array",
             "items": {
                 "type": "string",
                 "pattern": "^CHFEGAZ[0-9]{11}"
             },
             "x-check": "ImageAnalysis",
+            "x-compact": true,
             "uniqueItems": true,
             "x-check_title": "title",
             "x-check_value": "public_id"

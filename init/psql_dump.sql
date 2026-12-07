@@ -1663,4 +1663,266 @@ INSERT INTO public.relationship_rule (id, domain_type_id, predicate_id, range_ty
 INSERT INTO public.relationship_rule (id, domain_type_id, predicate_id, range_type_id, default_is_active) VALUES (36, 22, 3, 3, false) ON CONFLICT DO NOTHING;
 INSERT INTO public.relationship_rule (id, domain_type_id, predicate_id, range_type_id, default_is_active) VALUES (37, 22, 1, 13, true) ON CONFLICT DO NOTHING;
 
+-- Image data: schemas, relationship rules, views and public id numbering of the image resources
+-- (the dump above is the state before the import of image bundles was completed; the statements are idempotent)
+SET search_path = public, pg_catalog;
+
+-- Schemas and relationship rules of the image resources.
+--
+-- ImageAnalysis: an analysis has lists of samples and of experiments (data_schema: sample_public_ids,
+-- imageexperiment_public_ids), as MolecularAnalysis has. The cross-reference fields were declared as single strings
+-- ("sample", "image_experiment"), which gave the aliases sample_public_id / imageexperiment_public_id: they are not in
+-- the data schema, so an imported analysis lost its links to samples and experiments.
+-- The columns of the bundle are now "samples" and "experiments" (ids or titles separated by ';').
+--
+-- The table of analyses shows ui_schema.displayedElements: the ones of ImageAnalysis (analysis_type, platform,
+-- experiment_types) were copied from MolecularAnalysis and do not exist for an image analysis.
+UPDATE "public"."resource_type"
+SET "properties" = jsonb_set(
+    jsonb_set(
+        jsonb_set(
+            jsonb_set(
+                "properties",
+                '{data_schema,x-resource,schema,fields}',
+                (SELECT jsonb_agg(
+                            CASE f ->> 'name'
+                                WHEN 'sample' THEN '{"name": "samples", "type": "list"}'::jsonb
+                                WHEN 'image_experiment' THEN '{"name": "experiments", "type": "list"}'::jsonb
+                                ELSE f
+                            END
+                            ORDER BY n)
+                 FROM jsonb_array_elements("properties" #> '{data_schema,x-resource,schema,fields}') WITH ORDINALITY AS t(f, n))
+            ),
+            '{data_schema,x-resource,schema,foreignKeys}',
+            (SELECT jsonb_agg(
+                        CASE fk #>> '{fields,0}'
+                            WHEN 'sample' THEN jsonb_set(fk, '{fields}', '["samples"]')
+                            WHEN 'image_experiment' THEN jsonb_set(fk, '{fields}', '["experiments"]')
+                            ELSE fk
+                        END
+                        ORDER BY n)
+             FROM jsonb_array_elements("properties" #> '{data_schema,x-resource,schema,foreignKeys}') WITH ORDINALITY AS t(fk, n))
+        ),
+        '{ui_schema,displayedElements}',
+        '["properties.title", "properties.analysis_result_type"]'
+    ),
+    -- the experiments are looked up by their title (design_description is a field of MolecularExperiment only)
+    '{data_schema,properties,imageexperiment_public_ids,items,x-check_title}',
+    '"title"'
+)
+WHERE "name" = 'ImageAnalysis';
+
+-- ImageRun: the experiment of a run is an image experiment (the form of the run offers the experiments of the type in
+-- x-check; it was MolecularExperiment).
+UPDATE "public"."resource_type"
+SET "properties" = jsonb_set("properties", '{data_schema,properties,imageexperiment_public_id,x-check}', '"ImageExperiment"')
+WHERE "name" = 'ImageRun';
+
+-- Relationships of an image analysis: its samples and its experiments are part of it, as for a molecular analysis
+-- (Sample isPartOf MolecularAnalysis, MolecularExperiment isPartOf MolecularAnalysis). Rule 25 (migration_20260211.sql)
+-- said ImageAnalysis isPartOf Sample, the other way round, and there was none for the experiments: importing an analysis
+-- with its samples and experiments failed, as no rule was found to link them.
+UPDATE "public"."relationship_rule"
+SET "domain_type_id" = 12, "range_type_id" = 21 -- Sample isPartOf ImageAnalysis
+WHERE "id" = 25 AND "domain_type_id" = 21 AND "range_type_id" = 12
+  AND NOT EXISTS (SELECT 1 FROM "public"."relationship_rule" WHERE "domain_type_id" = 12 AND "predicate_id" = 1 AND "range_type_id" = 21);
+
+INSERT INTO "public"."relationship_rule" ("id", "domain_type_id", "predicate_id", "range_type_id", "default_is_active")
+SELECT (SELECT max("id") + 1 FROM "public"."relationship_rule"), 19, 1, 21, 't' -- ImageExperiment isPartOf ImageAnalysis
+WHERE NOT EXISTS (
+    SELECT 1 FROM "public"."relationship_rule" WHERE "domain_type_id" = 19 AND "predicate_id" = 1 AND "range_type_id" = 21
+);
+
+-- ImageDataset: the lists of runs and of analyses were declared as "run_public_ids" and "analysis_public_ids" (and the
+-- runs as type "ImageRuns", which does not exist). An imported dataset looks for the fields "imagerun_public_ids" and
+-- "imageanalysis_public_ids" (reference type + "_public_ids", as the molecular dataset has molecularrun_public_ids):
+-- they were not in the data schema, so the dataset lost its links to its runs and analyses, and the lists of its form
+-- stayed empty. They are now compact lists of the runs and of the analyses of the study, as for the molecular dataset.
+UPDATE "public"."resource_type"
+SET "properties" = jsonb_set(
+    jsonb_set(
+        replace(replace(replace(replace("properties"::text,
+            '"run_public_ids"', '"imagerun_public_ids"'),
+            '"analysis_public_ids"', '"imageanalysis_public_ids"'),
+            '/properties/run_public_ids"', '/properties/imagerun_public_ids"'),
+            '/properties/analysis_public_ids"', '/properties/imageanalysis_public_ids"')::jsonb,
+        '{data_schema,properties,imagerun_public_ids}',
+        '{"type": "array", "items": {"type": "string", "pattern": "^CHFEGAR[0-9]{11}"}, "x-check": "ImageRun", "x-compact": true, "uniqueItems": true, "x-check_title": "title", "x-check_value": "public_id"}'
+    ),
+    '{data_schema,properties,imageanalysis_public_ids}',
+    '{"type": "array", "items": {"type": "string", "pattern": "^CHFEGAZ[0-9]{11}"}, "x-check": "ImageAnalysis", "x-compact": true, "uniqueItems": true, "x-check_title": "title", "x-check_value": "public_id"}'
+)
+WHERE "name" = 'ImageDataset';
+
+-- Views of the image resources. The import (ResourceEditService, ValidationService) looks up the resources a column
+-- refers to in "<lowercase type>_view" (study_id, public_id, title, id): imagerun_view and imageanalysis_view did not
+-- exist (the import of a dataset, which lists runs and analyses, failed on imagerun_view), and imageexperiment_view
+-- was in no script. Same shape as molecularrun_view, molecularanalysis_view and the existing imageexperiment_view.
+
+CREATE OR REPLACE VIEW "public"."imageexperiment_view" AS
+ SELECT resource.id,
+    study.id AS study_id,
+    (study.properties ->> 'public_id'::text) AS study_public_id,
+    (study.properties ->> 'title'::text) AS study_title,
+    resource.id AS experiment_id,
+    (resource.properties ->> 'public_id'::text) AS public_id,
+    (resource.properties ->> 'title'::text) AS title,
+    resource.status_type_id,
+    status_type.name AS status,
+    resource_type.name AS experiment_type,
+    resource.properties,
+    min(resource_log.action_time) AS creation_date,
+    max(resource_log.action_time) AS last_update,
+    max(creator.id) AS creator_id,
+    max((creator.properties ->> 'name'::text)) AS creator_name
+   FROM resource
+     JOIN resource_log ON resource.id = resource_log.resource_id
+     JOIN resource_type ON resource_type.id = resource.resource_type_id
+     JOIN resource_acl ON resource.id = resource_acl.resource_id AND resource_acl.role_id = 'OWN'::text
+     JOIN "user" creator ON resource_acl.user_id = creator.id
+     JOIN status_type ON resource.status_type_id = status_type.id
+     JOIN relationship ON relationship.domain_resource_id = resource.id
+     JOIN resource study ON study.id = relationship.range_resource_id
+     JOIN resource_type study_type ON study.resource_type_id = study_type.id AND study_type.name = 'Study'::text
+  WHERE resource_type.name = 'ImageExperiment'::text
+  GROUP BY resource.id, resource_log.resource_id, resource_acl.resource_id, status_type.id, study.id, resource_type.name;
+
+CREATE OR REPLACE VIEW "public"."imagerun_view" AS
+ SELECT resource.id,
+    study.id AS study_id,
+    (study.properties ->> 'public_id'::text) AS study_public_id,
+    (study.properties ->> 'title'::text) AS study_title,
+    resource.id AS run_id,
+    (resource.properties ->> 'public_id'::text) AS public_id,
+    (resource.properties ->> 'title'::text) AS title,
+    (resource.properties ->> 'sample_public_id'::text) AS sample_public_id,
+    (resource.properties ->> 'imageexperiment_public_id'::text) AS imageexperiment_public_id,
+    resource.status_type_id,
+    status_type.name AS status,
+    resource_type.name AS run_type,
+    resource.properties,
+    min(resource_log.action_time) AS creation_date,
+    max(resource_log.action_time) AS last_update,
+    max(creator.id) AS creator_id,
+    max((creator.properties ->> 'name'::text)) AS creator_name
+   FROM resource
+     JOIN resource_log ON resource.id = resource_log.resource_id
+     JOIN resource_type ON resource_type.id = resource.resource_type_id
+     JOIN resource_acl ON resource.id = resource_acl.resource_id AND resource_acl.role_id = 'OWN'::text
+     JOIN "user" creator ON resource_acl.user_id = creator.id
+     JOIN status_type ON resource.status_type_id = status_type.id
+     JOIN relationship ON relationship.domain_resource_id = resource.id
+     JOIN resource study ON study.id = relationship.range_resource_id
+     JOIN resource_type study_type ON study.resource_type_id = study_type.id AND study_type.name = 'Study'::text
+  WHERE resource_type.name = 'ImageRun'::text
+  GROUP BY resource.id, resource_log.resource_id, resource_acl.resource_id, status_type.id, study.id, resource_type.name;
+
+CREATE OR REPLACE VIEW "public"."imageanalysis_view" AS
+ SELECT resource.id,
+    study.id AS study_id,
+    (study.properties ->> 'public_id'::text) AS study_public_id,
+    (study.properties ->> 'title'::text) AS study_title,
+    resource.id AS analysis_id,
+    (resource.properties ->> 'public_id'::text) AS public_id,
+    (resource.properties ->> 'title'::text) AS title,
+    resource.status_type_id,
+    status_type.name AS status,
+    resource_type.name AS analysis_type,
+    resource.properties,
+    min(resource_log.action_time) AS creation_date,
+    max(resource_log.action_time) AS last_update,
+    max(creator.id) AS creator_id,
+    max((creator.properties ->> 'name'::text)) AS creator_name
+   FROM resource
+     JOIN resource_log ON resource.id = resource_log.resource_id
+     JOIN resource_type ON resource_type.id = resource.resource_type_id
+     JOIN resource_acl ON resource.id = resource_acl.resource_id AND resource_acl.role_id = 'OWN'::text
+     JOIN "user" creator ON resource_acl.user_id = creator.id
+     JOIN status_type ON resource.status_type_id = status_type.id
+     JOIN relationship ON relationship.domain_resource_id = resource.id
+     JOIN resource study ON study.id = relationship.range_resource_id
+     JOIN resource_type study_type ON study.resource_type_id = study_type.id AND study_type.name = 'Study'::text
+  WHERE resource_type.name = 'ImageAnalysis'::text
+  GROUP BY resource.id, resource_log.resource_id, resource_acl.resource_id, status_type.id, study.id, resource_type.name;
+
+-- Relationship rules of the other links of an import of images. migration_20260211.sql declared some of them the wrong
+-- way round (ImageRun isPartOf ImageExperiment, ImageRun and ImageAnalysis isPartOf the type 2 instead of ImageDataset)
+-- and had none for the files, the samples and the datasets: createRelationship() found no rule and the import failed.
+-- As for the molecular resources: Sample isProcessedIn Run, SdaFile and ImageExperiment isPartOf Run / Analysis,
+-- Run and Analysis isPartOf Dataset. A rule already there (the same domain, predicate and range) is left as it is.
+INSERT INTO "public"."relationship_rule" ("id", "domain_type_id", "predicate_id", "range_type_id", "default_is_active")
+SELECT (SELECT max("id") FROM "public"."relationship_rule") + row_number() OVER (), n.domain_type_id, n.predicate_id, n.range_type_id, 't'
+FROM (
+    SELECT r.* FROM (VALUES (12, 2, 20), -- Sample isProcessedIn ImageRun
+                            (19, 1, 20), -- ImageExperiment isPartOf ImageRun
+                            (18, 1, 20), -- SdaFile isPartOf ImageRun
+                            (20, 1, 22), -- ImageRun isPartOf ImageDataset
+                            (18, 1, 21), -- SdaFile isPartOf ImageAnalysis
+                            (21, 1, 22)  -- ImageAnalysis isPartOf ImageDataset
+         ) AS r(domain_type_id, predicate_id, range_type_id)
+    WHERE NOT EXISTS (
+        SELECT 1 FROM "public"."relationship_rule" x
+        WHERE x."domain_type_id" = r.domain_type_id AND x."predicate_id" = r.predicate_id AND x."range_type_id" = r.range_type_id
+    )
+) AS n;
+
+-- run_view lists the runs of both kinds (the list of the runs of a study, the form of a dataset: type "Run" -> run_view).
+-- It was limited to MolecularRun: the image runs of a study were not listed.
+CREATE OR REPLACE VIEW "public"."run_view" AS
+ SELECT resource.id,
+    study.id AS study_id,
+    (study.properties ->> 'public_id'::text) AS study_public_id,
+    (study.properties ->> 'title'::text) AS study_title,
+    resource.id AS sample_id,
+    (resource.properties ->> 'public_id'::text) AS public_id,
+    (resource.properties ->> 'title'::text) AS title,
+    (resource.properties ->> 'run_file_type'::text) AS run_file_type,
+    (resource.properties ->> 'sample_public_id'::text) AS sample_public_id,
+    (resource.properties ->> 'experiment_public_id'::text) AS experiment_public_id,
+    status_type.name AS status,
+    resource.status_type_id,
+    resource_type.name AS run_type,
+    resource.properties,
+    min(resource_log.action_time) AS creation_date,
+    max(resource_log.action_time) AS last_update,
+    max(creator.id) AS creator_id,
+    max((creator.properties ->> 'name'::text)) AS creator_name
+   FROM resource
+     JOIN resource_log ON resource.id = resource_log.resource_id
+     JOIN resource_type ON resource_type.id = resource.resource_type_id
+     JOIN resource_acl ON resource.id = resource_acl.resource_id AND resource_acl.role_id = 'OWN'::text
+     JOIN "user" creator ON resource_acl.user_id = creator.id
+     JOIN status_type ON resource.status_type_id = status_type.id
+     JOIN relationship ON relationship.domain_resource_id = resource.id
+     JOIN resource study ON study.id = relationship.range_resource_id
+     JOIN resource_type study_type ON study.resource_type_id = study_type.id AND study_type.name = 'Study'::text
+  WHERE resource_type.name IN ('MolecularRun'::text, 'ImageRun'::text)
+  GROUP BY resource.id, resource_log.resource_id, resource_acl.resource_id, status_type.id, study.id, resource_type.name;
+
+-- Public ids are numbered per prefix, not per resource type. get_public_id() took the highest number among the resources
+-- of the SAME TYPE, but the molecular and the image types share their prefixes (CHFEGAD Dataset / ImageDataset, CHFEGAR runs,
+-- CHFEGAZ analyses, CHFEGAX experiments): the first image dataset of a database that held molecular datasets got
+-- CHFEGAD00000000001 again. Two resources had the same public id, and a lookup by public id (editing a dataset, setting its
+-- policy) found either of them. The new number follows the highest one of all the resources with that prefix.
+-- Resources that already share a public id are not changed here: delete them (the image ones) and import them again.
+CREATE OR REPLACE FUNCTION public.get_public_id() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+BEGIN
+
+	NEW.properties := jsonb_set(NEW.properties,'{public_id}',(SELECT
+	'"' || resource_type.public_id_prefix || lpad(cast(coalesce(max(replace(resource.properties ->> 'public_id', resource_type.public_id_prefix, ''))::int, 0) + 1 AS text), 11, '0') || '"' as public_id
+FROM
+	resource_type
+	left JOIN resource ON resource.properties->>'public_id' like concat(resource_type.public_id_prefix,'%')
+WHERE
+	resource_type.id = NEW.resource_type_id
+
+GROUP BY
+	resource_type.id)::jsonb,true);
+
+	RETURN NEW;
+END;
+$$;
+
 -- End of dump
