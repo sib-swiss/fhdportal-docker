@@ -292,7 +292,7 @@ docker compose build --no-cache api webserver && docker compose up -d
 
 In-place upgrades of an existing database are not supported by the demonstrator: if an update changes the database, the realm or the schemas, reset (above). Keycloak reads `init/fhdportal-realm.json` **only into an empty database**.
 
-**Version.** This is release 1.0.3 of the distribution: `API_REF` and `APP_REF` in `.env` are pinned to the tag `v1.0.2` of
+**Version.** This is release 1.0.4 of the distribution: `API_REF` and `APP_REF` in `.env` are pinned to the tag `v1.0.4` of
 [fhdportal-api](https://github.com/sib-swiss/fhdportal-api) and [fhdportal-app](https://github.com/sib-swiss/fhdportal-app), so two
 builds made on different days give the same software. To follow the development instead, or to test another tag or commit, change
 them and rebuild as above:
